@@ -17,6 +17,37 @@ exo: Run frontier AI locally. Maintained by [exo labs](https://x.com/exolabs).
 
 ---
 
+> ## ☞ You're looking at a fork. Here's why it exists
+>
+> Friends, this is [eaglstun/exo](https://github.com/eaglstun/exo), a fork of
+> [exo-explore/exo](https://github.com/exo-explore/exo). Upstream exo pools your Macs (and
+> Linux machines, on the CPU) into one AI cluster. This fork asks a nosier question: **what
+> about the other computers in the house?** The iPad on the couch has an M5 and 16 GB of
+> memory, and it can't run exo at all. The Raspberry Pi in the drawer can run exo, but on
+> the CPU its half-precision math crawls.
+>
+> So this fork adds:
+>
+> - **[Remote stages](#remote-stages).** A node hands a range of its layers to an attached
+>   device, such as an iPad or iPhone over USB-C, that runs them with its own KV caches.
+>   The iPad side is a separate app, [exo touch](https://github.com/eaglstun/exo-touch).
+>   exo's own remote-stage tests pass against it, on Llama, Qwen3, Qwen3.5 and Nemotron-H.
+> - **[CPU nodes that keep up](#hardware-accelerator-support).** A CPU node computes in
+>   float32 but still talks to its GPU neighbours in the checkpoint's dtype, so a Raspberry
+>   Pi 5 can share a pipeline with a Mac.
+> - **[A macOS 27 build that imports](#run-from-source-macos).** It works around the dyld
+>   error macOS 27 throws at the Rust bindings.
+>
+> Everything else is upstream's exo, kept close to upstream's `main`. The rest of this
+> README is upstream's, too.
+>
+> <p align="center">
+>   <img src="docs/imgs/remote-stage-ipad.png" alt="The exo touch stats panel on an iPad Pro M5: 26 of Nemotron-3-Nano-30B's 52 layers on the iPad, decoding at 60 tok/s" width="70%" />
+> </p>
+> <p align="center"><em>Behold! An iPad Pro M5 running 26 of Nemotron-3-Nano-30B's 52 layers as a Mac's remote stage, at 60 tok/s over a USB-C cable.</em></p>
+
+---
+
 exo connects all your devices into an AI cluster. Not only does exo enable running models larger than would fit on a single device, but with [day-0 support for RDMA over Thunderbolt](https://x.com/exolabs/status/2001817749744476256?s=20), makes models run faster as you add more devices.
 
 ## Features
@@ -98,6 +129,7 @@ brew install --cask exo
   - turns off Thunderbolt Bridge, which can flood the network with packets when three or more Macs are cabled in a loop.
 
   The service runs when your Mac starts and about every 30 minutes, to keep these settings in place. The `exo` location starts with default settings, so anything you changed in your usual location (such as a fixed IP address, DNS servers or proxies) doesn't apply while it's in use. To undo the setup, [uninstall EXO](#uninstalling-the-macos-app). To undo it but keep EXO, run the uninstall script described there: it restores your network settings and keeps your downloaded models, and EXO asks again before it sets up the network.
+
 - **Opening at login.** EXO's welcome window has **Open EXO at login** ticked, so your Mac is ready to work with the others after a restart. Untick it there, or change it later in EXO's Settings › General or in System Settings → General → Login Items & Extensions.
 - **Notifications.** EXO doesn't ask at launch. When an update is ready to install, it leaves a quiet notification in Notification Center; you can turn these off in System Settings → Notifications. You can always check for updates in EXO's menu or Settings.
 
@@ -140,7 +172,7 @@ To run separate clusters on one network, for example a test cluster next to your
 - in the app: open **Settings** › **Cluster** from the menu bar icon and fill in **Cluster name** (leave it on Automatic for the default);
 - from source: run `uv run exo --namespace my-cluster`, or set `EXO_ZENOH_NAMESPACE=my-cluster`.
 
-Devices also need the same *wire version*, a number exo bumps whenever what devices send each other changes, and the same *build*: the same app release, or for source builds the same exo package version and the same MLX and mlx-lm versions. Source builds of one package version are assumed to run the same exo code, so developers can run one checkout on several machines. A custom name doesn't override either, so devices with the same custom name but different versions of exo don't connect; before, they connected and then could stop making progress. A device that sees one under its cluster name logs "a device at … runs another version of exo" (or "another build") and lists it at `GET /v1/devices-on-other-versions`. The cluster name, wire version and build in use are logged at startup ("Discovery namespace: …"). A Mac and a Linux machine don't join each other, even on the same commit, because they run different builds of MLX. A Mac running exo from source and the Mac app at the same release don't join either, because the app names its own build.
+Devices also need the same _wire version_, a number exo bumps whenever what devices send each other changes, and the same _build_: the same app release, or for source builds the same exo package version and the same MLX and mlx-lm versions. Source builds of one package version are assumed to run the same exo code, so developers can run one checkout on several machines. A custom name doesn't override either, so devices with the same custom name but different versions of exo don't connect; before, they connected and then could stop making progress. A device that sees one under its cluster name logs "a device at … runs another version of exo" (or "another build") and lists it at `GET /v1/devices-on-other-versions`. The cluster name, wire version and build in use are logged at startup ("Discovery namespace: …"). A Mac and a Linux machine don't join each other, even on the same commit, because they run different builds of MLX. A Mac running exo from source and the Mac app at the same release don't join either, because the app names its own build.
 
 #### Uninstalling the macOS app
 
@@ -163,13 +195,13 @@ The script removes the network setup service, switches your Mac back to the Auto
 
 What each way removes:
 
-| Way | Network settings (if you agreed to the Thunderbolt setup) | `~/.exo` | Downloaded models (`~/.exo/models`) |
-|---|---|---|---|
-| **Uninstall EXO** in Settings | Service removed, back to the Automatic location, Thunderbolt Bridge back on | Deleted | Kept, unless you untick **Keep downloaded models** |
-| `uninstall-exo.sh` | Service removed, back to the Automatic location, Thunderbolt Bridge back on | Deleted | Kept, unless you pass `--delete-models` |
-| `brew uninstall --cask exo` | Service removed, but your Mac stays on the `exo` location with Thunderbolt Bridge off | Kept | Kept |
-| `brew uninstall --zap --cask exo` | Same as `brew uninstall`. Also deletes the app's preferences and caches in `~/Library` | Kept (deleted only if empty) | Kept |
-| Moving EXO.app to the Trash | The service removes itself within about 30 minutes, but your Mac stays on the `exo` location with Thunderbolt Bridge off | Kept | Kept |
+| Way                               | Network settings (if you agreed to the Thunderbolt setup)                                                                | `~/.exo`                     | Downloaded models (`~/.exo/models`)                |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------- | -------------------------------------------------- |
+| **Uninstall EXO** in Settings     | Service removed, back to the Automatic location, Thunderbolt Bridge back on                                              | Deleted                      | Kept, unless you untick **Keep downloaded models** |
+| `uninstall-exo.sh`                | Service removed, back to the Automatic location, Thunderbolt Bridge back on                                              | Deleted                      | Kept, unless you pass `--delete-models`            |
+| `brew uninstall --cask exo`       | Service removed, but your Mac stays on the `exo` location with Thunderbolt Bridge off                                    | Kept                         | Kept                                               |
+| `brew uninstall --zap --cask exo` | Same as `brew uninstall`. Also deletes the app's preferences and caches in `~/Library`                                   | Kept (deleted only if empty) | Kept                                               |
+| Moving EXO.app to the Trash       | The service removes itself within about 30 minutes, but your Mac stays on the `exo` location with Thunderbolt Bridge off | Kept                         | Kept                                               |
 
 After `brew uninstall` or moving EXO.app to the Trash, run the uninstall script to restore your network settings and remove `~/.exo`.
 
@@ -182,30 +214,36 @@ nix run .#exo
 ```
 
 **Note:** To accept the Cachix binary cache (and avoid the Xcode Metal ToolChain), add these lines to `/etc/nix/nix.conf`, replacing `your-username` with your macOS username (`whoami` prints it):
+
 ```
 trusted-users = root your-username
 experimental-features = nix-command flakes
 ```
+
 Then restart the Nix daemon: `sudo launchctl kickstart -k system/org.nixos.nix-daemon`
 
 **Prerequisites:**
+
 - [Xcode](https://developer.apple.com/xcode/) (provides the Metal ToolChain required for MLX compilation)
 - [brew](https://github.com/Homebrew/brew) (for simple package management on macOS)
 
   ```bash
   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
   ```
+
 - [uv](https://github.com/astral-sh/uv) (for Python dependency management)
 - [node](https://github.com/nodejs/node) (for building the dashboard)
 
   ```bash
   brew install uv node
   ```
+
 - [rust](https://github.com/rust-lang/rustup) (stable, to build the Rust bindings)
 
   ```bash
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
   ```
+
 - [macmon](https://github.com/vladkens/macmon) (optional, for GPU usage, power and temperature monitoring on Apple Silicon; without it exo falls back to psutil and monitors memory only)
 
   Install the pinned fork revision used by this repo instead of Homebrew `macmon`.
@@ -236,18 +274,19 @@ uv run exo
 
 This starts the exo dashboard and API at http://localhost:52415/
 
+_Please view the section on RDMA to enable this feature on MacOS >=26.2!_
 
-*Please view the section on RDMA to enable this feature on MacOS >=26.2!*
-
-**macOS 27:** dyld rejects the Rust bindings (`exo_rs`) when they are built against the macOS 27 SDK, and exo fails to import them with `mis-aligned LINKEDIT string pool`. Build against the 26.5 SDK instead:
+**On macOS 27?** dyld rejects the Rust bindings (`exo_rs`) when they're built against the macOS 27 SDK, and exo dies at import with `mis-aligned LINKEDIT string pool`. (Nothing is wrong with your string pool. Or with you.) Build them against the 26.5 SDK instead:
 
 ```bash
 SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
   uv sync --extra mlx --all-packages --inexact --reinstall-package exo-rs
 ```
 
-After that, run exo with `uv run --no-sync exo`. A plain `uv run` or `uv sync` rebuilds the bindings against the default SDK, and a `uv sync` without `--extra mlx --all-packages --inexact` also uninstalls MLX and the other optional packages.
+After that, run exo with `uv run --no-sync exo`. Two traps:
 
+- A plain `uv run` or `uv sync` quietly rebuilds the bindings against the default SDK, and you're back where you started.
+- A `uv sync` without `--extra mlx --all-packages --inexact` also uninstalls MLX and the other optional packages.
 
 ### Run from Source (Linux)
 
@@ -260,6 +299,7 @@ After that, run exo with `uv run --no-sync exo`. A plain `uv run` or `uv sync` r
 **Installation methods:**
 
 **Option 1: Using system package manager (Ubuntu/Debian example):**
+
 ```bash
 # Install Node.js and npm
 sudo apt update
@@ -273,6 +313,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ```
 
 **Option 2: Using Homebrew on Linux (if preferred):**
+
 ```bash
 # Install Homebrew on Linux
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
@@ -368,26 +409,45 @@ After that, RDMA will be enabled in macOS and exo will take care of the rest.
 
 ### Remote Stages
 
-A remote stage is a device that runs a contiguous range of a node's layers, KV caches and recurrent state included, for example an iPad attached over USB-C. The node sends the stage its layers when it loads a model, then streams hidden states to it on every forward pass. The rest of exo (prefix cache, batching, sampling) runs unchanged.
+_Got an iPad? Lend the cluster its GPU._ A remote stage is a device that runs a contiguous
+range of a node's layers, KV caches and recurrent state included. Think of an iPad on a
+USB-C cable. The device doesn't run exo. It only runs layers:
 
-`src/exo/worker/engines/mlx/remote_stage/server.py` is a Python reference stage, and any other stage implementation should match its behavior:
+1. When the node loads a model, it sends the stage its layers.
+2. On every forward pass, the node streams hidden states to the stage and gets the stage's
+   output back.
+3. Everything else (prefix cache, batching, sampling) runs in exo exactly as before. It
+   never notices the difference, which is the whole trick.
 
-```bash
-# On the device that runs the layers (any machine with MLX)
-uv run --no-sync python -m exo.worker.engines.mlx.remote_stage.server --host 0.0.0.0 --port 5560
-```
+**Stages that exist today:**
 
-There are two ways to attach a stage:
+- **The Python reference stage**, `src/exo/worker/engines/mlx/remote_stage/server.py`. It
+  runs on any machine with MLX. Any other stage implementation should match what it
+  computes.
 
-- **Attached to a node.** The node keeps its share of the model and hands part of it to the stage:
+  ```bash
+  # On the device that runs the layers
+  uv run --no-sync python -m exo.worker.engines.mlx.remote_stage.server --host 0.0.0.0 --port 5560
+  ```
+
+- **[exo touch](https://github.com/eaglstun/exo-touch)**, an iPad and iPhone app in Swift.
+  Over USB-C, an iPad Pro M5 does a round trip in 0.29 ms at 858 MB/s. Holding 8 layers of
+  Nemotron-3-Nano-30B, it decodes at ~80 tok/s through exo.
+
+**Two ways to attach a stage:**
+
+- **Attached to a node.** The node keeps its share of the model and hands part of it to the
+  stage. `EXO_REMOTE_STAGE_LAYERS` sets how many layers (default: half of the node's).
 
   ```bash
   EXO_REMOTE_STAGE=169.254.154.199:5560 uv run exo
   ```
 
-  `EXO_REMOTE_STAGE_LAYERS` sets how many layers the stage takes (default: half of the node's).
-
-- **As its own node (proxy).** A second node on the same machine stands in for the device. It reports the device's memory as its own, so placement gives it as many layers as the device can hold, and every layer placed on it runs on the stage. The proxy keeps only the embedding, the head, the tokenizer and sampling. Give it its own `EXO_HOME`, `--api-port` and `--zenoh-port`:
+- **As its own node (proxy).** A second node on the same machine stands in for the device.
+  It reports the device's memory as its own, so placement gives it as many layers as the
+  device can hold, and every layer placed on it runs on the stage. The proxy keeps only the
+  embedding, the head, the tokenizer and sampling. Give it its own `EXO_HOME`, `--api-port`
+  and `--zenoh-port`:
 
   ```bash
   EXO_HOME=.exo-proxy EXO_DEFAULT_MODELS_DIR=$HOME/.exo/models \
@@ -395,9 +455,17 @@ There are two ways to attach a stage:
     uv run exo --api-port 52416 --zenoh-port 52417
   ```
 
-  A proxy waits for its stage before it joins the cluster. It leaves after 30 seconds without hearing from the stage and rejoins when the stage answers again.
+  A proxy waits for its stage before it joins the cluster. If the stage goes quiet for 30
+  seconds (say, someone picked up the iPad and wandered off), the proxy leaves the
+  cluster, and it rejoins when the stage answers again.
 
-Stages run Llama, Qwen3, Qwen3 MoE, Qwen3.5 (linear attention), Qwen3.5 MoE and Nemotron-H (Mamba-2, attention, MLP and MoE layers), quantized or unquantized. A stage applies plain RoPE and Llama 3's frequency scaling. A node refuses to hand layers to a stage when the model uses traditional RoPE, position scaling (linear or dynamic) or YaRN.
+**What a stage can run:** Llama, Qwen3, Qwen3 MoE, Qwen3.5 (linear attention), Qwen3.5 MoE
+and Nemotron-H (Mamba-2, attention, MLP and MoE layers), quantized or unquantized.
+
+**What it can't run:** a stage applies plain RoPE and Llama 3's frequency scaling, nothing
+fancier. A node refuses to hand layers to a stage when the model uses traditional RoPE,
+position scaling (linear or dynamic) or YaRN. It refuses up front, so you don't get
+quietly wrong tokens.
 
 ---
 
@@ -405,19 +473,19 @@ Stages run Llama, Qwen3, Qwen3 MoE, Qwen3.5 (linear attention), Qwen3.5 MoE and 
 
 exo supports several environment variables for configuration:
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `EXO_DEFAULT_MODELS_DIR` | Default directory for model downloads and caches. Always first in the writable dirs list. | `~/.local/share/exo/models` (Linux) or `~/.exo/models` (macOS) |
-| `EXO_MODELS_DIRS` | Colon-separated additional writable directories for model downloads. Checked in order after the default; first with enough free space is used. | None |
-| `EXO_MODELS_READ_ONLY_DIRS` | Colon-separated read-only directories to search for pre-downloaded models (e.g., NFS mounts, shared storage). Models here cannot be deleted. | None |
-| `EXO_OFFLINE` | Run without internet connection (uses only local models) | `false` |
-| `EXO_ENABLE_IMAGE_MODELS` | Enable image model support | `false` |
-| `EXO_ZENOH_NAMESPACE` | Custom namespace for cluster isolation (same as `--namespace`) | exo version |
-| `EXO_FAST_SYNCH` | Control MLX_METAL_FAST_SYNCH behavior (for JACCL backend) | Auto |
-| `EXO_TRACING_ENABLED` | Enable distributed tracing for performance analysis | `false` |
-| `EXO_REMOTE_STAGE` | `host:port` of a [remote stage](#remote-stages) this node hands part of its layers to | None |
-| `EXO_REMOTE_STAGE_LAYERS` | How many layers the remote stage takes | Half of the node's |
-| `EXO_REMOTE_STAGE_PROXY` | `1`: this node stands in for its remote stage's device, and all its layers run there | None |
+| Variable                    | Description                                                                                                                                    | Default                                                        |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `EXO_DEFAULT_MODELS_DIR`    | Default directory for model downloads and caches. Always first in the writable dirs list.                                                      | `~/.local/share/exo/models` (Linux) or `~/.exo/models` (macOS) |
+| `EXO_MODELS_DIRS`           | Colon-separated additional writable directories for model downloads. Checked in order after the default; first with enough free space is used. | None                                                           |
+| `EXO_MODELS_READ_ONLY_DIRS` | Colon-separated read-only directories to search for pre-downloaded models (e.g., NFS mounts, shared storage). Models here cannot be deleted.   | None                                                           |
+| `EXO_OFFLINE`               | Run without internet connection (uses only local models)                                                                                       | `false`                                                        |
+| `EXO_ENABLE_IMAGE_MODELS`   | Enable image model support                                                                                                                     | `false`                                                        |
+| `EXO_ZENOH_NAMESPACE`       | Custom namespace for cluster isolation (same as `--namespace`)                                                                                 | exo version                                                    |
+| `EXO_FAST_SYNCH`            | Control MLX_METAL_FAST_SYNCH behavior (for JACCL backend)                                                                                      | Auto                                                           |
+| `EXO_TRACING_ENABLED`       | Enable distributed tracing for performance analysis                                                                                            | `false`                                                        |
+| `EXO_REMOTE_STAGE`          | `host:port` of a [remote stage](#remote-stages) this node hands part of its layers to                                                          | None                                                           |
+| `EXO_REMOTE_STAGE_LAYERS`   | How many layers the remote stage takes                                                                                                         | Half of the node's                                             |
+| `EXO_REMOTE_STAGE_PROXY`    | `1`: this node stands in for its remote stage's device, and all its layers run there                                                           | None                                                           |
 
 **Example usage:**
 
@@ -499,7 +567,6 @@ curl -X POST http://localhost:52415/instance \
     "instance": {...}
   }'
 ```
-
 
 Sample response:
 
@@ -617,7 +684,7 @@ curl -X POST http://localhost:52415/models/add \
 
 Custom models requiring `trust_remote_code` in their configuration must be explicitly enabled (default is false) for security. Only enable this if you trust the model's remote code execution. Models are fetched from HuggingFace and stored locally as custom model cards.
 
-**Other useful API endpoints*:**
+**Other useful API endpoints\*:**
 
 - List all models: `curl http://localhost:52415/models`
 - List downloaded models only: `curl http://localhost:52415/models?status=downloaded`
@@ -636,6 +703,7 @@ For further details, see:
 The `exo-bench` tool measures model prefill and token generation speed across different placement configurations. This helps you optimize model performance and validate improvements.
 
 **Prerequisites:**
+
 - Nodes should be running with `uv run exo` before benchmarking
 - The tool uses the `/bench/chat/completions` endpoint
 
@@ -679,7 +747,7 @@ The tool outputs performance metrics including prompt tokens per second (prompt_
 
 ## Hardware Accelerator Support
 
-On macOS, exo uses the GPU. On Linux, exo currently runs on CPU. On the CPU backend a node computes in float32, because MLX's half-precision quantized matmuls run 8x (bfloat16) to 40x (float16) slower there. It still exchanges hidden states with other nodes in the checkpoint's dtype, so a CPU node can share a pipeline with GPU nodes, for example a Raspberry Pi 5 with a Mac. We are working on extending hardware accelerator support. If you'd like support for a new hardware platform, please [search for an existing feature request](https://github.com/exo-explore/exo/issues) and add a thumbs up so we know what hardware is important to the community.
+On macOS, exo uses the GPU. On Linux, exo currently runs on CPU. On the CPU backend a node computes in float32, because MLX's half-precision quantized matmuls run 8x (bfloat16) to 40x (float16) slower there. (Half precision is supposed to be the fast one. The CPU didn't get the memo.) It still exchanges hidden states with other nodes in the checkpoint's dtype, so a CPU node can share a pipeline with GPU nodes: a Raspberry Pi 5 can take a turn alongside a Mac. We are working on extending hardware accelerator support. If you'd like support for a new hardware platform, please [search for an existing feature request](https://github.com/exo-explore/exo/issues) and add a thumbs up so we know what hardware is important to the community.
 
 ---
 
