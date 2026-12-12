@@ -679,6 +679,7 @@ def install_remote_stage(
     own_cache_of = dict(zip(cached_layers, own_caches, strict=True))
     stage = RemoteStage(link, start_layer, end_layer)
     inner.layers = [*layers[:start_layer], stage, *layers[end_layer:]]
+    start_gpu_as_built([*layers[:start_layer], *layers[end_layer:]])
     # One per cache the model's loop hands out now: the stage's, then each kept layer's
     kept_caches: list[object | None] = [
         None if index == start_layer else own_cache_of[index]
@@ -697,6 +698,44 @@ def install_remote_stage(
 
     make: Callable[[], list[object]] = make_cache
     setattr(model, "make_cache", make)  # noqa: B010
+
+
+# How many of this node's layers the GPU waits for before it starts on them
+START_GPU_EVERY_LAYERS: Final = 4
+
+_starts_gpu_classes: dict[type[nn.Module], type[nn.Module]] = {}
+
+
+def start_gpu_as_built(layers: Sequence[nn.Module]) -> None:
+    """Have every START_GPU_EVERY_LAYERS-th of these layers start the GPU on what's been built
+    so far (mx.async_eval) while Python builds the rest of the step.
+
+    Without a stage, mlx-lm builds the next token's graph while the GPU runs this one's. A
+    stage's answer is waited for mid-step, so the graph of every layer before it, and after it,
+    is built while the GPU has nothing to do: ~1.2 ms of an 11.4 ms decode step with 8 of
+    Nemotron-30B's layers on an iPad. When kernels run changes, not what they compute.
+
+    Each layer keeps its class's name, parameters and attributes: it becomes an instance of a
+    subclass whose __call__ adds the async_eval."""
+    for position, layer in enumerate(layers, start=1):
+        if position % START_GPU_EVERY_LAYERS == 0:
+            layer.__class__ = _starts_gpu_class(type(layer))
+
+
+def _starts_gpu_class(base: type[nn.Module]) -> type[nn.Module]:
+    if base in _starts_gpu_classes.values():
+        return base
+    if base not in _starts_gpu_classes:
+        base_call = cast(Callable[..., object], base.__call__)
+
+        def call(self: nn.Module, *args: object, **kwargs: object) -> object:
+            output = base_call(self, *args, **kwargs)
+            if isinstance(output, mx.array):
+                mx.async_eval(output)
+            return output
+
+        _starts_gpu_classes[base] = type(base.__name__, (base,), {"__call__": call})
+    return _starts_gpu_classes[base]
 
 
 def _point_masks_at_kept_layers(inner: object, layers: list[nn.Module]) -> None:
